@@ -22,6 +22,8 @@ module Pdfrb
           extractor = TextCollector.new(document, page)
           begin
             extractor.process(page.decoded_content)
+          rescue Pdfrb::ParseError
+            raise unless document.config["source.recover_malformed"]
           rescue StandardError
             # Malformed content stream — best effort, skip.
           end
@@ -37,6 +39,8 @@ module Pdfrb
         extractor = TextCollector.new(page.document, page)
         begin
           extractor.process(page.decoded_content)
+        rescue Pdfrb::ParseError
+          raise unless page.document.config["source.recover_malformed"]
         rescue StandardError
           # Malformed content stream — best effort, skip.
         end

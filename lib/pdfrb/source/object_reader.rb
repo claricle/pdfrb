@@ -68,8 +68,9 @@ module Pdfrb
       private
 
       def parse_at(offset, expected_oid, expected_gen)
-        # Try exact offset first (quiet — if it fails, scan nearby).
-        obj = try_parse_at(offset, expected_oid, expected_gen, quiet: true)
+        # Preserve strict-mode errors before attempting any recovery scans.
+        obj = try_parse_at(offset, expected_oid, expected_gen,
+                           quiet: document.config["source.recover_malformed"])
         return obj if obj
 
         # Real-world PDFs frequently have xref offsets that are off
