@@ -4,6 +4,7 @@ require "spec_helper"
 require "json_schemer"
 require "lens_core"
 require "open3"
+require "timeout"
 require "zlib"
 
 RSpec.describe Pdfrb::Lens do
@@ -89,6 +90,41 @@ RSpec.describe Pdfrb::Lens do
       "type" => "binary", "byte_offset" => pdf.bytesize + 4096
     )
     validate_schema(report)
+  end
+
+  it "reports a cyclic /Prev chain at the repeated xref offset" do
+    offset = pdf[/startxref\s+(\d+)/, 1].to_i
+    broken = pdf.sub(%r{/Size \d+}) { |entry| "#{entry} /Prev #{offset}" }
+    report = Timeout.timeout(2) { described_class.validate(broken) }
+
+    expect(report).to be_a(LensCore::Report)
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.first).to have_attributes(
+      severity: "error", kind: "pdf.parse", message: /cyclic.*Prev/
+    )
+    expect(report.diagnostics.first.location.byte_offset).to eq(offset)
+    validate_schema(report)
+  end
+
+  {
+    "Prev" => ["/X", "(x)"],
+    "Size" => ["5 0 R", "/Five", "[5]"],
+  }.each do |key, values|
+    values.each do |value|
+      it "reports /#{key} #{value} as an invalid trailer entry" do
+        broken = pdf.sub(%r{/Size \d+}) do |entry|
+          key == "Prev" ? "#{entry} /Prev #{value}" : "/Size #{value}"
+        end
+        report = described_class.validate(broken)
+
+        expect(report).to be_a(LensCore::Report)
+        expect(report.valid).to be(false)
+        expect(report.diagnostics.first).to have_attributes(
+          severity: "error", kind: "pdf.parse", message: %r{/#{key}.*integer}
+        )
+        validate_schema(report)
+      end
+    end
   end
 
   {
