@@ -100,7 +100,10 @@ RSpec.describe "pdfrb CLI" do
     end
 
     it "runs the selected conformance rules on a structurally valid PDF" do
-      make_pdf(path: path)
+      # The writer can add XMP automatically to a titled document.
+      doc = Pdfrb::Document.new
+      doc.pages.add
+      doc.write(path)
       out, status = run_cli("lint", path, "--profile", "a2b", "--format", "json")
 
       expect(status.exitstatus).to eq(1)
