@@ -238,7 +238,7 @@ module Pdfrb
           next if WHITESPACE_BYTES.include?(b)
 
           nibble = hex_value(b)
-          raise lex_error("bad hex digit #{b.chr.inspect} at #{pos}") unless nibble
+          raise lex_error("bad hex digit #{b.chr.inspect} at #{pos - 1}", position: pos - 1) unless nibble
 
           if hi.nil?
             hi = nibble
@@ -331,8 +331,8 @@ module Pdfrb
         Token.new(type: type, value: value, position: position)
       end
 
-      def lex_error(message)
-        Pdfrb::LexError.new(message, source_position: pos)
+      def lex_error(message, position: pos)
+        Pdfrb::LexError.new(message, source_position: position)
       end
     end
   end

@@ -68,6 +68,8 @@ module Pdfrb
       kind = error.is_a?(Pdfrb::ParseError) ? "pdf.parse" : "pdf.validation"
       location = if position.is_a?(Integer)
                    LensCore::Location.binary(byte_offset: position)
+                 elsif position.is_a?(Hash)
+                   object_location(position["object"])
                  elsif error.respond_to?(:oid)
                    object_location(error.oid)
                  end

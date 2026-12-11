@@ -4,6 +4,7 @@ require "spec_helper"
 require "json_schemer"
 require "lens_core"
 require "open3"
+require "zlib"
 
 RSpec.describe Pdfrb::Lens do
   let(:document) do
@@ -17,6 +18,32 @@ RSpec.describe Pdfrb::Lens do
   def validate_schema(report)
     json = LensCore::Renderers::Json.render(report)
     expect(schema.validate(JSON.parse(json)).to_a).to eq([])
+  end
+
+  def object_stream_pdf(page_value, compress:)
+    # Put another object before the page so its body offset is nonzero.
+    prefix = "<< /Example true >>\n"
+    header = "6 0 3 #{prefix.bytesize} "
+    body = "#{prefix}<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Bad #{page_value} >>"
+    payload = header + body
+    payload = Zlib::Deflate.deflate(payload) if compress
+    filter = compress ? "/Filter /FlateDecode " : ""
+    bytes = +"%PDF-1.5\n".b
+    offsets = {}
+    {
+      1 => "<< /Type /Catalog /Pages 2 0 R >>",
+      2 => "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      4 => "<< /Type /ObjStm /N 2 /First #{header.bytesize} #{filter}/Length #{payload.bytesize} >>\nstream\n#{payload}\nendstream",
+    }.each do |oid, value|
+      offsets[oid] = bytes.bytesize
+      bytes << "#{oid} 0 obj\n#{value}\nendobj\n"
+    end
+    offsets[5] = bytes.bytesize
+    entries = [[0, 0, 65_535], [1, offsets[1], 0], [1, offsets[2], 0],
+               [2, 4, 1], [1, offsets[4], 0], [1, offsets[5], 0], [2, 4, 0]]
+    xref = entries.map { |entry| entry.pack("CNn") }.join
+    bytes << "5 0 obj\n<< /Type /XRef /Size 7 /Root 1 0 R /W [1 4 2] /Length #{xref.bytesize} >>\nstream\n"
+    bytes << xref << "\nendstream\nendobj\nstartxref\n#{offsets[5]}\n%%EOF\n"
   end
 
   it "returns a valid report for a valid PDF" do
@@ -89,6 +116,45 @@ RSpec.describe Pdfrb::Lens do
     expect(report.diagnostics.first).to have_attributes(kind: "pdf.parse", severity: "error")
     expect(report.diagnostics.first.location.byte_offset).to eq(broken.index("Page\n", broken.index("[Page")))
     validate_schema(report)
+  end
+
+  it "locates a bad hex digit at the offending byte in the file" do
+    broken = pdf.sub("/Type /Page\n", "/Type <zz>\n")
+    report = described_class.validate(broken)
+    offset = broken.index("zz")
+
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.first).to have_attributes(
+      kind: "pdf.parse", message: "bad hex digit \"z\" at #{offset}"
+    )
+    expect(report.diagnostics.first.location.byte_offset).to eq(offset)
+    validate_schema(report)
+  end
+
+  malformed_values = { ")" => /unexpected token/, "<zz>" => /bad hex digit/ }
+  [false, true].each do |compress|
+    context "with #{compress ? 'Flate-compressed' : 'unfiltered'} object streams" do
+      it "accepts the valid object-stream fixture" do
+        expect(described_class.validate(object_stream_pdf("null", compress: compress)).valid).to be(true)
+      end
+
+      malformed_values.each do |bad_value, message|
+        it "locates #{bad_value.inspect} by object number instead of a file offset" do
+          report = described_class.validate(object_stream_pdf(bad_value, compress: compress))
+          diagnostic = report.diagnostics.first
+
+          expect(report.valid).to be(false)
+          expect(diagnostic).to have_attributes(kind: "pdf.parse", message: message)
+          expect(diagnostic.location.to_h).to eq(
+            "type" => "binary", "record_index" => 3, "record_type" => "object"
+          )
+          expect(diagnostic.context.fetch("source_position")).to include(
+            "object" => 3, "object_stream" => 4, "body_offset" => a_kind_of(Integer)
+          )
+          validate_schema(report)
+        end
+      end
+    end
   end
 
   it "maps each structural error and its object number" do

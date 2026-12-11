@@ -6,7 +6,9 @@ module Pdfrb
   class Error < StandardError; end
 
   # Lexing or parsing the byte stream failed. Carries +source_position+
-  # (a [line, column] pair or byte offset) when known.
+  # (a [line, column] pair or byte offset) when known. Object-stream
+  # errors use a Hash with "object", "object_stream", and "body_offset"
+  # (relative to the decoded body, excluding the object-stream header).
   class ParseError < Error
     attr_reader :source_position
 

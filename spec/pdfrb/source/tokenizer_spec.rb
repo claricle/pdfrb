@@ -60,6 +60,17 @@ RSpec.describe Pdfrb::Source::Tokenizer do
     end
   end
 
+  ["<zz>", "<00 z>", "<0z>"].each do |source|
+    it "reports the offending byte's position for #{source.inspect}" do
+      tokenize(source) do |t|
+        expect { t.next_token }.to raise_error(Pdfrb::LexError) do |error|
+          expect(error.source_position).to eq(source.index("z"))
+          expect(error.message).to eq("bad hex digit \"z\" at #{source.index('z')}")
+        end
+      end
+    end
+  end
+
   it "tokenises dict delimiters" do
     tokenize("<<>>") do |t|
       expect(t.next_token.type).to eq(:dict_open)
