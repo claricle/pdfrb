@@ -58,6 +58,18 @@ RSpec.describe Pdfrb::Lens do
     validate_schema(report)
   end
 
+  it "reports a malformed xref entry at its file offset" do
+    broken = pdf.sub(/\d{10} 00000 n/, "abcdefghij 00000 n")
+    report = described_class.validate(broken)
+
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.first).to have_attributes(
+      severity: "error", kind: "pdf.parse", message: /malformed xref entry/
+    )
+    expect(report.diagnostics.first.location.byte_offset).to eq(broken.index("abcdefghij"))
+    validate_schema(report)
+  end
+
   it "locates a malformed trailer relative to the start of the file" do
     broken = pdf.sub("\ntrailer\n<<", "\ntrailer\n[ ")
     report = described_class.validate(broken)

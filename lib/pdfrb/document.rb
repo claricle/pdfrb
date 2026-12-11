@@ -376,7 +376,9 @@ module Pdfrb
     def load_single_xref(io, sxref)
       actual_xref_pos = find_xref_keyword(io, sxref)
       if actual_xref_pos
-        xref = Pdfrb::Source::XrefTableReader.read(io, actual_xref_pos)
+        xref = Pdfrb::Source::XrefTableReader.read(
+          io, actual_xref_pos, strict: !config["source.recover_malformed"]
+        )
         trailer = read_trailer_dict_after_xref(io)
         return [xref, trailer]
       end
