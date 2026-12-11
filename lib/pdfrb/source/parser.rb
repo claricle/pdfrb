@@ -21,9 +21,12 @@ module Pdfrb
     class Parser
       attr_reader :tokenizer, :document
 
-      def initialize(tokenizer, document: nil)
+      # Uses the document configuration unless an explicit config is supplied.
+      def initialize(tokenizer, document: nil, config: nil)
         @tokenizer = tokenizer
         @document = document
+        @config = config || document&.config || Pdfrb::Configuration.new
+        @nesting_depth = 0
       end
 
       def parse_value
@@ -75,38 +78,54 @@ module Pdfrb
 
       private
 
-      def parse_array_body
-        arr = []
-        loop do
-          tok = tokenizer.peek
-          raise syntax_error("unterminated array") if tok.nil?
-
-          break if tok.type == :array_close
-
-          arr << parse_value
+      def with_nesting_depth
+        @nesting_depth += 1
+        if @nesting_depth > @config["parser.max_nesting_depth"]
+          raise Pdfrb::ParseError.new("maximum parser nesting depth exceeded",
+                                      source_position: tokenizer.io.pos)
         end
-        tokenizer.next_token # consume ]
-        arr
+
+        yield
+      ensure
+        @nesting_depth -= 1
+      end
+
+      def parse_array_body
+        with_nesting_depth do
+          arr = []
+          loop do
+            tok = tokenizer.peek
+            raise syntax_error("unterminated array") if tok.nil?
+
+            break if tok.type == :array_close
+
+            arr << parse_value
+          end
+          tokenizer.next_token # consume ]
+          arr
+        end
       end
 
       def parse_dict_body
-        hash = {}
-        loop do
-          tok = tokenizer.peek
-          raise syntax_error("unterminated dict") if tok.nil?
+        with_nesting_depth do
+          hash = {}
+          loop do
+            tok = tokenizer.peek
+            raise syntax_error("unterminated dict") if tok.nil?
 
-          break if tok.type == :dict_close
+            break if tok.type == :dict_close
 
-          key_tok = tokenizer.next_token
-          unless key_tok.type == :name
-            raise syntax_error("dict key must be a name, got #{key_tok.inspect}")
+            key_tok = tokenizer.next_token
+            unless key_tok.type == :name
+              raise syntax_error("dict key must be a name, got #{key_tok.inspect}")
+            end
+
+            key = Pdfrb::Model::Cos::NameEncoding.decode(key_tok.value)
+            hash[key] = parse_value
           end
-
-          key = Pdfrb::Model::Cos::NameEncoding.decode(key_tok.value)
-          hash[key] = parse_value
+          tokenizer.next_token # consume >>
+          hash
         end
-        tokenizer.next_token # consume >>
-        hash
       end
 
       # Lookahead: if next two tokens are <int> <'R'>, this is a Reference.
@@ -127,8 +146,24 @@ module Pdfrb
         # followed by at most one EOL before "endstream". Only fall
         # back to scanning (real-world generators emit wrong /Length)
         # when the declared length contradicts the available span.
-        # Always scan for "endstream" from the current position.
-        scan_to_endstream(dict_value)
+        # Reject lengths beyond the remaining source before scanning.
+        scan_to_endstream(validated_stream_length(dict_value))
+      end
+
+      def validated_stream_length(dict_value)
+        start = io.pos
+        length = length_of(dict_value)
+        return nil unless length.is_a?(Integer)
+
+        io.seek(0, IO::SEEK_END)
+        remaining = io.pos - start
+        if length > remaining
+          raise Pdfrb::SyntaxError.new("declared stream length exceeds remaining source bytes",
+                                       source_position: start)
+        end
+        length
+      ensure
+        io.seek(start, IO::SEEK_SET)
       end
 
       def endstream_next?
@@ -151,7 +186,7 @@ module Pdfrb
         peek_str == "endstream"
       end
 
-      def scan_to_endstream(dict_value = nil)
+      def scan_to_endstream(length = nil)
         start = io.pos
         chunk = io.read
         idx = chunk.index("endstream")
@@ -160,7 +195,7 @@ module Pdfrb
           # expect_keyword("endstream") can consume it normally.
           io.seek(start + idx, IO::SEEK_SET)
           content = chunk.byteslice(0, idx)
-          strip_stream_eol(content, dict_value)
+          strip_stream_eol(content, length)
         else
           io.seek(start, IO::SEEK_SET)
           +""
@@ -175,8 +210,7 @@ module Pdfrb
       # "\r") — never more, or a payload whose final data byte looks
       # like an EOL loses a real byte (this corrupted AES ciphertext
       # whose last byte happened to be 0x0D).
-      def strip_stream_eol(content, dict_value)
-        length = length_of(dict_value)
+      def strip_stream_eol(content, length)
         if length && content.bytesize >= length &&
             content.byteslice(length, 2).match?(/\A(\r\n|\n|\r)?\z/)
           return content.byteslice(0, length)

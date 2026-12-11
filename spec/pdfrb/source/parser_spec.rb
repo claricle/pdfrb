@@ -110,4 +110,119 @@ RSpec.describe Pdfrb::Source::Parser do
     obj = parser.parse_indirect_object
     expect(obj.stream).to eq("ab".b)
   end
+
+  describe "nesting limits" do
+    def parser_for(source, limit: 3)
+      config = Pdfrb::Configuration.new("parser.max_nesting_depth" => limit)
+      described_class.new(Pdfrb::Source::Tokenizer.new(StringIO.new(source)), config: config)
+    end
+
+    it "rejects 10_000-deep arrays with a positioned parse error" do
+      expect { parse(("[" * 10_000) + ("]" * 10_000)) }
+        .to raise_error(Pdfrb::ParseError, /nesting depth/) { |error|
+          expect(error.source_position).to eq(101)
+        }
+    end
+
+    it "rejects 10_000-deep dictionaries with a positioned parse error" do
+      expect { parse(("<< /A " * 10_000) + (">>" * 10_000)) }
+        .to raise_error(Pdfrb::ParseError, /nesting depth/) { |error|
+          expect(error.source_position).to eq(602)
+        }
+    end
+
+    it "accepts mixed containers at the configured limit" do
+      expect(parser_for("[<< /A [] >>]").parse_value).to eq([{ A: [] }])
+    end
+
+    it "counts arrays and dictionaries toward the same limit" do
+      expect { parser_for("[<< /A [[]] >>]").parse_value }
+        .to raise_error(Pdfrb::ParseError, /nesting depth/)
+    end
+
+    it "applies the limit to the parse_dict entry point" do
+      expect { parser_for("<< /A <<>> >>", limit: 1).parse_dict }
+        .to raise_error(Pdfrb::ParseError, /nesting depth/)
+    end
+
+    it "uses the document configuration" do
+      document = Pdfrb::Document.new(config: { "parser.max_nesting_depth" => 1 })
+      expect { Pdfrb::Source.parse_string("[[]]", document: document) }
+        .to raise_error(Pdfrb::ParseError, /nesting depth/)
+    end
+
+    it "does not accumulate depth across siblings or values" do
+      parser = parser_for("[[] []] []", limit: 2)
+      expect(parser.parse_value).to eq([[], []])
+      expect(parser.parse_value).to eq([])
+    end
+
+    it "restores depth after a nesting error" do
+      parser = parser_for("[[ []", limit: 1)
+      expect { parser.parse_value }.to raise_error(Pdfrb::ParseError, /nesting depth/)
+      expect(parser.parse_value).to eq([])
+    end
+
+    it "restores depth after a syntax error" do
+      parser = parser_for("[>> []", limit: 1)
+      expect { parser.parse_value }.to raise_error(Pdfrb::SyntaxError)
+      expect(parser.parse_value).to eq([])
+    end
+  end
+
+  describe "declared stream length bounds" do
+    it "rejects an oversized /Length before reading the payload" do
+      source = "1 0 obj\n<< /Length #{10**100} >>\nstream\nhello\nendstream\nendobj\n"
+      io = StringIO.new(source.b)
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(io))
+      allow(io).to receive(:read).and_call_original
+
+      expect { parser.parse_indirect_object }
+        .to raise_error(Pdfrb::SyntaxError, /length exceeds remaining source bytes/) { |error|
+          expect(error.source_position).to eq(source.index("hello"))
+          expect(io.pos).to eq(source.index("hello"))
+        }
+      expect(io).not_to have_received(:read)
+    end
+
+    it "compares /Length with remaining bytes rather than total source size" do
+      source = "%#{'x' * 100}\n1 0 obj\n<< /Length 50 >>\nstream\nhello\nendstream\nendobj\n"
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(StringIO.new(source)))
+      expect { parser.parse_indirect_object }
+        .to raise_error(Pdfrb::SyntaxError, /length exceeds remaining source bytes/)
+    end
+
+    it "also bounds an indirect /Length and preserves the payload position" do
+      source = "1 0 obj\n<< /Length 2 0 R >>\nstream\nhello\nendstream\nendobj\n"
+      io = StringIO.new(source)
+      document = Pdfrb::Document.new
+      allow(document).to receive(:object).with(Pdfrb::Model::Reference.new(2, 0)) do
+        io.seek(0)
+        Pdfrb::Model::Object.new(10**100)
+      end
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(io), document: document)
+      expect { parser.parse_indirect_object }
+        .to raise_error(Pdfrb::SyntaxError, /length exceeds remaining source bytes/) { |error|
+          expect(error.source_position).to eq(source.index("hello"))
+        }
+    end
+
+    it "keeps recovery for an incorrect /Length within the remaining bytes" do
+      source = "1 0 obj\n<< /Length 10 >>\nstream\nhello\nendstream\nendobj\n"
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(StringIO.new(source)))
+      expect(parser.parse_indirect_object.stream).to eq("hello".b)
+    end
+
+    it "resolves a valid indirect /Length before reading the payload" do
+      source = "1 0 obj\n<< /Length 2 0 R >>\nstream\nab\r\nendstream\nendobj\n"
+      io = StringIO.new(source)
+      document = Pdfrb::Document.new
+      allow(document).to receive(:object).with(Pdfrb::Model::Reference.new(2, 0)) do
+        io.seek(0)
+        Pdfrb::Model::Object.new(3)
+      end
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(io), document: document)
+      expect(parser.parse_indirect_object.stream).to eq("ab\r".b)
+    end
+  end
 end
