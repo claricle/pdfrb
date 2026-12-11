@@ -11,8 +11,10 @@ module Pdfrb
                   :line_width, :line_cap, :line_join, :miter_limit,
                   :dash_pattern, :flatness, :alpha_is_shape,
                   :stroke_alpha, :fill_alpha, :blend_mode, :soft_mask,
-                  :overprint, :overprint_mode
+                  :overprint, :overprint_mode, :clip_path
 
+      # Keep the explicit state keywords backward compatible as fields grow.
+      # rubocop:disable-next Metrics/ParameterLists
       def initialize(ctm: Pdfrb::Model::Matrix.identity,
                      text_state: TextState.new,
                      fill_color: nil, stroke_color: nil,
@@ -21,7 +23,8 @@ module Pdfrb
                      flatness: 0, alpha_is_shape: false,
                      stroke_alpha: 1.0, fill_alpha: 1.0,
                      blend_mode: :Normal, soft_mask: nil,
-                     overprint: false, overprint_mode: 0)
+                     overprint: false, overprint_mode: 0, clip_path: [].freeze)
+        @clip_path = clip_path
         @ctm = ctm
         @text_state = text_state
         @fill_color = fill_color
@@ -57,7 +60,7 @@ module Pdfrb
           alpha_is_shape: @alpha_is_shape, stroke_alpha: @stroke_alpha,
           fill_alpha: @fill_alpha, blend_mode: @blend_mode,
           soft_mask: @soft_mask, overprint: @overprint,
-          overprint_mode: @overprint_mode
+          overprint_mode: @overprint_mode, clip_path: @clip_path
         }
       end
 
