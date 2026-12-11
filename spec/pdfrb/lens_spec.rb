@@ -47,24 +47,35 @@ RSpec.describe Pdfrb::Lens do
     validate_schema(report)
   end
 
-  it "preserves the parser's source position in a binary location" do
+  it "reports an out-of-bounds startxref as a parse diagnostic" do
+    broken = pdf.sub(/startxref\n\d+/, "startxref\n#{pdf.bytesize + 4096}")
+    report = described_class.validate(broken)
+
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.first).to have_attributes(
+      severity: "error", kind: "pdf.parse", message: /cannot locate xref/
+    )
+    validate_schema(report)
+  end
+
+  it "locates a malformed trailer relative to the start of the file" do
     broken = pdf.sub("\ntrailer\n<<", "\ntrailer\n[ ")
     report = described_class.validate(broken)
 
     expect(report.valid).to be(false)
     expect(report.diagnostics.first.location.to_h).to eq(
-      "type" => "binary", "byte_offset" => 1
+      "type" => "binary", "byte_offset" => broken.index("[ ", broken.index("\ntrailer\n"))
     )
     validate_schema(report)
   end
 
-  it "reports errors encountered while loading objects lazily" do
+  it "locates a malformed page relative to the start of the file" do
     broken = pdf.sub("/Type /Page\n", "/Type [Page\n")
     report = described_class.validate(broken)
 
     expect(report.valid).to be(false)
     expect(report.diagnostics.first).to have_attributes(kind: "pdf.parse", severity: "error")
-    expect(report.diagnostics.first.location.byte_offset).to be_a(Integer)
+    expect(report.diagnostics.first.location.byte_offset).to eq(broken.index("Page\n", broken.index("[Page")))
     validate_schema(report)
   end
 

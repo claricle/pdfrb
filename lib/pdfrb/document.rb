@@ -411,6 +411,8 @@ module Pdfrb
       search_start = [offset - 2048, 0].max
       io.seek(search_start, IO::SEEK_SET)
       chunk = io.read(offset - search_start + 10)
+      return unless chunk
+
       # Find the last "\nxref\n" — the \n prefix ensures we don't
       # match the "xref" inside "startxref".
       pos = chunk.rindex("\nxref\n")
