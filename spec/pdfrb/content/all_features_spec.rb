@@ -45,4 +45,14 @@ RSpec.describe Pdfrb::Content::SmartTextExtractor do
     expect(results).to be_an(Array)
     expect(results.length).to eq(1)
   end
+
+  it "uses the document nesting limit when collecting text" do
+    doc = Pdfrb::Document.new(config: { "parser.max_nesting_depth" => 1000 })
+    page = doc.pages.add
+    stream = doc.add({}, type: Pdfrb::Model::Cos::Stream)
+    stream.stream = "/Span << /Data #{'[' * 150}#{']' * 150} >> BDC BT (Hello) Tj ET EMC"
+    page[:Contents] = stream.ref
+
+    expect(described_class.extract(doc).first[:text]).to eq("Hello")
+  end
 end

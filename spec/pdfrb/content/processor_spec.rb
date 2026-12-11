@@ -99,4 +99,11 @@ RSpec.describe Pdfrb::Content::Processor do
     recorder.process("q 5 w Q")
     expect(recorder.graphics_state.line_width).to eq(1.0)
   end
+
+  it "enforces the supplied nesting limit when processing content" do
+    config = Pdfrb::Configuration.new("parser.max_nesting_depth" => 1)
+    processor = described_class.new(config: config)
+
+    expect { processor.process("[[]] TJ") }.to raise_error(Pdfrb::ParseError, /nesting depth/)
+  end
 end

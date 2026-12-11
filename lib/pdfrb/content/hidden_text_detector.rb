@@ -1,7 +1,5 @@
 # frozen_string_literal: true
 
-require "stringio"
-
 module Pdfrb
   module Content
     # Detects hidden / transparent text in content streams. Hidden text
@@ -79,9 +77,7 @@ module Pdfrb
         bytes = stream_obj.stream
         return unless bytes && !bytes.empty?
 
-        io = StringIO.new(bytes.b)
-        tokenizer = Pdfrb::Source::Tokenizer.new(io)
-        parser = Content::Parser.new(tokenizer)
+        parser = Content::Parser.parse(bytes, config: document.config)
         collector = Collector.new(page)
 
         parser.each_invocation do |op_class, operands|
