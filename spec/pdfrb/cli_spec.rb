@@ -5,6 +5,8 @@ require "stringio"
 require "open3"
 require "tmpdir"
 require "fileutils"
+require "json"
+require "yaml"
 
 RSpec.describe "pdfrb CLI" do
   let(:pdfrb_exe) { File.expand_path("../../exe/pdfrb", __dir__) }
@@ -40,6 +42,86 @@ RSpec.describe "pdfrb CLI" do
     expect(out).to include("Pages: 1")
     expect(out).to include("Title: Test PDF")
     expect(out).to include("Author: RSpec")
+  end
+
+  describe "lint" do
+    let(:path) { File.join(tmpdir, "lint.pdf") }
+
+    it "explains shared PDF/A rules in --help" do
+      out, status = run_cli("lint", "--help")
+
+      expect(status.exitstatus).to eq(0)
+      expect(out).to include("a1a/a2a/a3a use the same rules as their b levels")
+    end
+
+    def break_xref(path)
+      make_pdf(path: path)
+      File.binwrite(path, File.binread(path).sub("\nxref\n", "\nxrof\n"))
+    end
+
+    {
+      "json" => ->(output) { JSON.parse(output) },
+      "yaml" => ->(output) { YAML.safe_load(output) },
+    }.each do |format, parse|
+      it "reports a valid PDF as #{format} and exits 0" do
+        make_pdf(path: path)
+        out, status = run_cli("lint", path, "--format", format)
+
+        expect(status.exitstatus).to eq(0)
+        expect(parse.call(out)).to include("valid" => true, "diagnostics" => [])
+      end
+
+      it "reports a broken PDF as #{format} and exits 1" do
+        break_xref(path)
+        out, status = run_cli("lint", path, "--format", format, "--profile", "A2A")
+        report = parse.call(out)
+
+        expect(status.exitstatus).to eq(1)
+        expect(report).to include("valid" => false, "profile" => include("id" => "A2A (PDF/A-2)"))
+        expect(report.fetch("diagnostics")).to include(include("severity" => "error", "kind" => "pdf.parse"))
+      end
+    end
+
+    it "reports a valid PDF in human format by default and exits 0" do
+      make_pdf(path: path)
+      out, status = run_cli("lint", path)
+
+      expect(status.exitstatus).to eq(0)
+      expect(out).to match(/^VALID:/)
+    end
+
+    it "reports a broken PDF in human format and exits 1" do
+      break_xref(path)
+      out, status = run_cli("lint", path, "--format", "human", "--profile", "ua")
+
+      expect(status.exitstatus).to eq(1)
+      expect(out).to include("profile ua (PDF/UA-1)", "pdf.parse")
+      expect(out).to match(/^INVALID:/)
+    end
+
+    it "runs the selected conformance rules on a structurally valid PDF" do
+      # The writer can add XMP automatically to a titled document.
+      doc = Pdfrb::Document.new
+      doc.pages.add
+      doc.write(path)
+      out, status = run_cli("lint", path, "--profile", "a2b", "--format", "json")
+
+      expect(status.exitstatus).to eq(1)
+      expect(JSON.parse(out).fetch("diagnostics")).to include(include("kind" => "6.1-2"))
+    end
+
+    it "rejects an unknown profile and lists the supported keys" do
+      out, err, status = Open3.capture3(
+        "bundle", "exec", "ruby", pdfrb_exe, "lint", path, "--profile", "PDF/A-2b"
+      )
+
+      expect(status.exitstatus).to eq(1)
+      expect(out).to be_empty
+      expect(err).to include('Unknown profile "PDF/A-2b"')
+      expect(err.split("Valid keys: ").last.strip.split(", ")).to contain_exactly(
+        "a1a", "a1b", "a2a", "a2b", "a3a", "a3b", "a4", "x1a", "x3", "x4", "x6", "vt1", "vt2", "ua"
+      )
+    end
   end
 
   it "extract-text prints per-page text" do
