@@ -39,7 +39,6 @@ module Pdfrb
   autoload :Appearance, "pdfrb/appearance"
   autoload :Conformance, "pdfrb/conformance"
   autoload :Validator, "pdfrb/validator"
-  autoload :Lens, "pdfrb/lens"
   autoload :XMP, "pdfrb/xmp"
   autoload :Destination, "pdfrb/destination"
   autoload :Linearization, "pdfrb/linearization"

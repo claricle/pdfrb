@@ -6,9 +6,7 @@ module Pdfrb
   class Error < StandardError; end
 
   # Lexing or parsing the byte stream failed. Carries +source_position+
-  # (a [line, column] pair or byte offset) when known. Object-stream
-  # errors use a Hash with "object", "object_stream", and "body_offset"
-  # (relative to the decoded body, excluding the object-stream header).
+  # (a [line, column] pair or byte offset) when known.
   class ParseError < Error
     # A parser exceeded the configured limit for nested containers.
     class NestingDepthExceeded < ParseError; end
@@ -87,14 +85,13 @@ module Pdfrb
   end
 
   # An Arlington predicate or field-level validation rule fired.
-  # Carries +field_name+, +predicate_name+, and an optional +oid+ for diagnostics.
+  # Carries +field_name+ and +predicate_name+ for diagnostics.
   class ValidationError < Error
-    attr_reader :field_name, :predicate_name, :oid
+    attr_reader :field_name, :predicate_name
 
-    def initialize(message, field_name: nil, predicate_name: nil, oid: nil)
+    def initialize(message, field_name: nil, predicate_name: nil)
       @field_name = field_name
       @predicate_name = predicate_name
-      @oid = oid
       super(message)
     end
   end
