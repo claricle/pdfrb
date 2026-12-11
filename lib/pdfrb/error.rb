@@ -8,6 +8,9 @@ module Pdfrb
   # Lexing or parsing the byte stream failed. Carries +source_position+
   # (a [line, column] pair or byte offset) when known.
   class ParseError < Error
+    # A parser exceeded the configured limit for nested containers.
+    class NestingDepthExceeded < ParseError; end
+
     attr_reader :source_position
 
     def initialize(message, source_position: nil)
@@ -22,7 +25,10 @@ module Pdfrb
 
   # Tokens did not form a valid PDF structure (unbalanced << >>,
   # missing endobj, malformed xref, etc.).
-  class SyntaxError < ParseError; end
+  class SyntaxError < ParseError
+    # A stream declares more bytes than remain in the source.
+    class StreamLengthExceeded < SyntaxError; end
+  end
 
   # A PDF file violates the spec but Pdfrb recovered (or attempted to).
   # +recovered?+ tells the caller whether reconstruction succeeded.

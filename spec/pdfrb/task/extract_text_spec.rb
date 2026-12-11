@@ -4,6 +4,17 @@ require "spec_helper"
 require "stringio"
 
 RSpec.describe Pdfrb::Task::ExtractText do
+  it "keeps text before malformed trailing content in strict mode" do
+    doc = Pdfrb::Document.new(config: { "source.recover_malformed" => false })
+    page = doc.pages.add
+    stream = doc.add({}, type: Pdfrb::Model::Cos::Stream)
+    stream.stream = "BT (Hello) Tj ET [ 1 2"
+    page[:Contents] = stream.ref
+
+    expect(described_class.call(doc)).to eq(["Hello"])
+    expect(described_class.call_single_page(page)).to eq("Hello")
+  end
+
   it "extracts text from a pdfrb-generated document" do
     doc = Pdfrb::Document.new
     font = doc.fonts.add("Helvetica")

@@ -4,6 +4,19 @@ require "spec_helper"
 require "stringio"
 
 RSpec.describe Pdfrb::Source::ObjectReader do
+  it "recovers shifted object offsets in strict mode" do
+    original = Pdfrb::Document.new
+    original.pages.add.canvas.text("Hello", at: [10, 10], font: original.fonts.add("Helvetica"), size: 12)
+    io = StringIO.new
+    original.write(io: io)
+    source = io.string.sub(/^xref\n.*?(?=^trailer)/m) do |table|
+      table.gsub(/^(\d{10})( \d{5} n)/) { format("%010d%s", Regexp.last_match(1).to_i + 2, Regexp.last_match(2)) }
+    end
+    document = Pdfrb::Document.new(io: StringIO.new(source), config: { "source.recover_malformed" => false })
+
+    expect(document.pages.map(&:decoded_content).first).to include("(Hello) Tj")
+  end
+
   describe "an oversized stream length beside a self-referencing length" do
     let(:content) { "BT /F1 12 Tf 10 10 Td (Hi) Tj ET" }
     let(:source) do

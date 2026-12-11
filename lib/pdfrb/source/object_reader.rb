@@ -68,9 +68,8 @@ module Pdfrb
       private
 
       def parse_at(offset, expected_oid, expected_gen)
-        # Preserve strict-mode errors before attempting any recovery scans.
-        obj = try_parse_at(offset, expected_oid, expected_gen,
-                           quiet: document.config["source.recover_malformed"])
+        # Try exact offset first (quiet — if it fails, scan nearby).
+        obj = try_parse_at(offset, expected_oid, expected_gen, quiet: true)
         return obj if obj
 
         # Real-world PDFs frequently have xref offsets that are off
@@ -94,13 +93,11 @@ module Pdfrb
         document.io.seek(offset, IO::SEEK_SET)
         tokenizer = Tokenizer.new(document.io)
         parser = Parser.new(tokenizer, document: document)
-        obj = parser.parse_indirect_object
-        if obj.oid == expected_oid && obj.gen == expected_gen
-          upgrade_to_typed(obj)
-        else
-          nil
-        end
-      rescue StandardError => e
+        obj = parser.parse_indirect_object { |oid, gen| oid == expected_oid && gen == expected_gen }
+        upgrade_to_typed(obj) if obj
+      rescue Pdfrb::SyntaxError::StreamLengthExceeded
+        raise
+      rescue StandardError
         quiet ? nil : raise
       end
 

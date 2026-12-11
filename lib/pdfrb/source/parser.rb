@@ -49,10 +49,14 @@ module Pdfrb
 
       # Parse `<N> <G> obj <body> endobj` (with optional stream).
       # Returns a Model::Object subclass (Dictionary / Stream / etc.).
+      # An optional block can reject the object by oid and generation
+      # before parsing its body.
       def parse_indirect_object
         oid = expect_type(:integer).value
         gen = expect_type(:integer).value
         expect_keyword("obj")
+        return nil if block_given? && !yield(oid, gen)
+
         value = parse_value
         tok = tokenizer.peek
         if tok&.type == :keyword && tok.value == "stream"
@@ -81,8 +85,8 @@ module Pdfrb
       def with_nesting_depth
         @nesting_depth += 1
         if @nesting_depth > @config["parser.max_nesting_depth"]
-          raise Pdfrb::ParseError.new("maximum parser nesting depth exceeded",
-                                      source_position: tokenizer.io.pos)
+          raise Pdfrb::ParseError::NestingDepthExceeded.new("maximum parser nesting depth exceeded",
+                                                            source_position: tokenizer.io.pos)
         end
 
         yield
@@ -157,8 +161,8 @@ module Pdfrb
         return length if length <= remaining
         return nil if @config["source.recover_malformed"]
 
-        raise Pdfrb::SyntaxError.new("declared stream length exceeds remaining source bytes",
-                                     source_position: start)
+        raise Pdfrb::SyntaxError::StreamLengthExceeded.new("declared stream length exceeds remaining source bytes",
+                                                           source_position: start)
       ensure
         io.seek(start, IO::SEEK_SET)
       end

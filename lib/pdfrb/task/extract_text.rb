@@ -22,7 +22,7 @@ module Pdfrb
           extractor = TextCollector.new(document, page)
           begin
             extractor.process(page.decoded_content)
-          rescue Pdfrb::ParseError
+          rescue Pdfrb::ParseError::NestingDepthExceeded, Pdfrb::SyntaxError::StreamLengthExceeded
             raise unless document.config["source.recover_malformed"]
           rescue StandardError
             # Malformed content stream — best effort, skip.
@@ -39,7 +39,7 @@ module Pdfrb
         extractor = TextCollector.new(page.document, page)
         begin
           extractor.process(page.decoded_content)
-        rescue Pdfrb::ParseError
+        rescue Pdfrb::ParseError::NestingDepthExceeded, Pdfrb::SyntaxError::StreamLengthExceeded
           raise unless page.document.config["source.recover_malformed"]
         rescue StandardError
           # Malformed content stream — best effort, skip.

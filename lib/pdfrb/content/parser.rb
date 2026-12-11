@@ -137,8 +137,8 @@ module Pdfrb
       def with_nesting_depth
         @nesting_depth += 1
         if @nesting_depth > @config["parser.max_nesting_depth"]
-          raise Pdfrb::ParseError.new("maximum parser nesting depth exceeded",
-                                      source_position: tokenizer.io.pos)
+          raise Pdfrb::ParseError::NestingDepthExceeded.new("maximum parser nesting depth exceeded",
+                                                            source_position: tokenizer.io.pos)
         end
 
         yield
