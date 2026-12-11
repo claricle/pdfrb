@@ -73,4 +73,11 @@ RSpec.describe Pdfrb::Content::HiddenTextDetector do
     expect { detector.detect }.not_to raise_error
     expect(detector.hidden_only).to eq([])
   end
+
+  it "uses the document nesting limit when detecting hidden text" do
+    doc.config["parser.max_nesting_depth"] = 1000
+    build_content_stream("/Span << /Data #{'[' * 150}#{']' * 150} >> BDC BT 3 Tr (Hidden) Tj ET EMC")
+
+    expect(described_class.new(doc).hidden_only.map(&:text)).to eq(["Hidden"])
+  end
 end

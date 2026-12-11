@@ -42,4 +42,15 @@ RSpec.describe Pdfrb::Task::ExtractText do
     described_class.call(doc) { |page, _text| pages_yielded << page }
     expect(pages_yielded.length).to eq(1)
   end
+
+  it "uses the document nesting limit for document and single-page extraction" do
+    doc = Pdfrb::Document.new(config: { "parser.max_nesting_depth" => 1000 })
+    page = doc.pages.add
+    stream = doc.add({}, type: Pdfrb::Model::Cos::Stream)
+    stream.stream = "/Span << /Data #{'[' * 150}#{']' * 150} >> BDC BT (Hello) Tj ET EMC"
+    page[:Contents] = stream.ref
+
+    expect(described_class.call(doc)).to eq(["Hello"])
+    expect(described_class.call_single_page(page)).to eq("Hello")
+  end
 end

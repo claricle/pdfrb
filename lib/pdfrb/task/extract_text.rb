@@ -51,7 +51,7 @@ module Pdfrb
         attr_reader :text
 
         def initialize(document, page)
-          super()
+          super(config: document.config)
           @document = document
           @page = page
           @text = +""
