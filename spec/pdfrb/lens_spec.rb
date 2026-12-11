@@ -294,6 +294,31 @@ RSpec.describe Pdfrb::Lens do
     end
   end
 
+  [nil, :a2b].product([false, true]).each do |profile_name, nested|
+    it "reports a #{nested ? 'child-to-parent' : 'self-referential'} /Kids cycle with #{profile_name || 'no'} profile" do
+      page = document.pages.first
+      root = document.pages.pages_root
+      child = document.add({ Type: :Pages, Parent: root.ref, Kids: [page.ref], Count: 1 })
+      root.value[:Kids] = [child.ref]
+      page.value[:Parent] = child.ref
+      # Replace a single reference without shifting any object offsets.
+      original_kid = nested ? page : child
+      broken = pdf.sub("/Kids [#{original_kid.oid} 0 R]", "/Kids [#{root.oid} 0 R]")
+      profile = Pdfrb::Conformance::PdfA.profiles.fetch(profile_name) if profile_name
+      report = described_class.validate(broken, profile: profile)
+
+      expect(report).to be_a(LensCore::Report)
+      expect(report.valid).to be(false)
+      expect(report.diagnostics.first).to have_attributes(
+        severity: "error", kind: "pdf.validation", message: %r{cyclic.*/Kids}
+      )
+      expect(report.diagnostics.first.location.to_h).to eq(
+        "type" => "binary", "record_index" => root.oid, "record_type" => "object"
+      )
+      validate_schema(report)
+    end
+  end
+
   it "maps PDF/A rule IDs, clauses, severities and object labels" do
     report = described_class.validate(pdf, profile: Pdfrb::Conformance::PdfA.profiles.fetch(:a2b))
     metadata = report.diagnostics.find { |d| d.kind == "6.1-2" }

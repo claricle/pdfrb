@@ -87,13 +87,14 @@ module Pdfrb
   end
 
   # An Arlington predicate or field-level validation rule fired.
-  # Carries +field_name+ and +predicate_name+ for diagnostics.
+  # Carries +field_name+, +predicate_name+, and an optional +oid+ for diagnostics.
   class ValidationError < Error
-    attr_reader :field_name, :predicate_name
+    attr_reader :field_name, :predicate_name, :oid
 
-    def initialize(message, field_name: nil, predicate_name: nil)
+    def initialize(message, field_name: nil, predicate_name: nil, oid: nil)
       @field_name = field_name
       @predicate_name = predicate_name
+      @oid = oid
       super(message)
     end
   end
