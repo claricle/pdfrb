@@ -1,0 +1,186 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "json_schemer"
+require "lens_core"
+require "open3"
+
+RSpec.describe Pdfrb::Lens do
+  let(:document) do
+    Pdfrb::Document.new.tap { |doc| doc.pages.add }
+  end
+  let(:pdf) do
+    StringIO.new("".b).tap { |io| document.write(io: io) }.string
+  end
+  let(:schema) { JSONSchemer.schema(JSON.parse(File.read(LensCore::Schema::PATH))) }
+
+  def validate_schema(report)
+    json = LensCore::Renderers::Json.render(report)
+    expect(schema.validate(JSON.parse(json)).to_a).to eq([])
+  end
+
+  it "returns a valid report for a valid PDF" do
+    report = described_class.validate(pdf)
+
+    expect(report).to be_a(LensCore::Report)
+    expect(report.valid).to be(true)
+    expect(report.diagnostics).to be_empty
+    expect(report.producer.to_h).to eq("name" => "pdfrb", "version" => Pdfrb::VERSION)
+    expect(report.profile.id).to eq("PDF")
+    validate_schema(report)
+  end
+
+  it "accepts IO without closing it" do
+    io = StringIO.new(pdf)
+
+    expect(described_class.validate(io).valid).to be(true)
+    expect(io).not_to be_closed
+  end
+
+  it "reports a broken xref instead of recovering or raising" do
+    report = described_class.validate(pdf.sub("\nxref\n", "\nxrof\n"))
+
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.first).to have_attributes(
+      severity: "error", kind: "pdf.parse", message: /cannot locate xref/
+    )
+    validate_schema(report)
+  end
+
+  it "preserves the parser's source position in a binary location" do
+    broken = pdf.sub("\ntrailer\n<<", "\ntrailer\n[ ")
+    report = described_class.validate(broken)
+
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.first.location.to_h).to eq(
+      "type" => "binary", "byte_offset" => 1
+    )
+    validate_schema(report)
+  end
+
+  it "reports errors encountered while loading objects lazily" do
+    broken = pdf.sub("/Type /Page\n", "/Type [Page\n")
+    report = described_class.validate(broken)
+
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.first).to have_attributes(kind: "pdf.parse", severity: "error")
+    expect(report.diagnostics.first.location.byte_offset).to be_a(Integer)
+    validate_schema(report)
+  end
+
+  it "maps each structural error and its object number" do
+    page_oid = document.pages.first.oid
+    document.add({ Missing: Pdfrb::Model::Reference.new(999, 0) })
+    report = described_class.validate(pdf.gsub("/MediaBox", "/OtherBox"))
+
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.map(&:message)).to contain_exactly(
+      "Page #{page_oid} has no /MediaBox", /references 999 0 R \(unresolved\)/
+    )
+    expect(report.diagnostics.first.location.to_h).to eq(
+      "type" => "binary", "record_index" => page_oid, "record_type" => "object"
+    )
+    expect(report.diagnostics.map(&:kind)).to eq(%w[pdf.validation pdf.validation])
+    validate_schema(report)
+  end
+
+  it "maps PDF/A rule IDs, clauses, severities and object labels" do
+    report = described_class.validate(pdf, profile: Pdfrb::Conformance::PdfA.profiles.fetch(:a2b))
+    metadata = report.diagnostics.find { |d| d.kind == "6.1-2" }
+    language = report.diagnostics.find { |d| d.kind == "6.1-7" }
+
+    expect(report.valid).to be(false)
+    expect(report.profile.id).to eq("PDF/A-2")
+    expect(metadata).to have_attributes(severity: "error", requirement_id: "ISO 19005-1 6.1")
+    expect(metadata.location.to_h).to eq("type" => "binary", "record_type" => "Catalog")
+    expect(language.severity).to eq("warning")
+    validate_schema(report)
+  end
+
+  it "includes structural and conformance failures in the same report" do
+    report = described_class.validate(
+      pdf.gsub("/MediaBox", "/OtherBox"), profile: Pdfrb::Conformance::PdfA.profiles.fetch(:a2b)
+    )
+
+    expect(report.diagnostics.map(&:kind)).to include("pdf.validation", "6.1-2")
+    validate_schema(report)
+  end
+
+  it "maps numeric conformance objects to binary record indices" do
+    report = described_class.validate(pdf, profile: Pdfrb::Conformance::PdfX.profiles.fetch(:x4))
+    trim_box = report.diagnostics.find { |d| d.kind == "px-2" }
+
+    expect(trim_box.location.to_h).to eq(
+      "type" => "binary", "record_index" => document.pages.first.oid, "record_type" => "object"
+    )
+    validate_schema(report)
+  end
+
+  it "keeps warning and info reports valid and uses rule IDs for unspecified clauses" do
+    profile = Pdfrb::Conformance::RuleSet.new("advisory")
+    %i[warning info].each do |severity|
+      profile.register(Pdfrb::Conformance::Rule.new(
+                         id: "advisory.#{severity}", severity: severity, check: ->(_doc) { "Advice" }
+                       ))
+    end
+    report = described_class.validate(pdf, profile: profile)
+
+    expect(report.valid).to be(true)
+    expect(report.summary).to eq("errors" => 0, "warnings" => 1, "infos" => 1)
+    expect(report.diagnostics.map(&:requirement_id)).to eq(%w[advisory.warning advisory.info])
+    expect(report.diagnostics.map(&:location)).to eq([nil, nil])
+    validate_schema(report)
+  end
+
+  it "preserves line/column source positions without claiming they are byte offsets" do
+    error = Pdfrb::ParseError.new("bad token", source_position: [2, 3])
+    allow(Pdfrb).to receive(:parse).and_raise(error)
+    report = described_class.validate(pdf)
+
+    expect(report.diagnostics.first.context).to eq("source_position" => [2, 3])
+    expect(report.diagnostics.first.location).to be_nil
+    validate_schema(report)
+  end
+
+  it "does not retain diagnostics between runs" do
+    lens = described_class.new
+    lens.validate(pdf.sub("\nxref\n", "\nxrof\n"))
+
+    expect(lens.validate(pdf).diagnostics).to be_empty
+  end
+
+  it "does not hide unrelated programming errors" do
+    allow(Pdfrb).to receive(:parse).and_raise(ArgumentError, "invalid argument")
+
+    expect { described_class.validate(pdf) }.to raise_error(ArgumentError, "invalid argument")
+  end
+
+  it "loads lazily and explains how to install the missing optional dependency" do
+    script = <<~RUBY
+      require "pdfrb"
+      Pdfrb::Lens
+      abort "lens_core loaded eagerly" if defined?(LensCore)
+      module MissingLensCore
+        def require(path)
+          if path == "lens_core"
+            error = LoadError.new("missing")
+            error.define_singleton_method(:path) { "lens_core" }
+            raise error
+          end
+          super
+        end
+      end
+      Kernel.prepend(MissingLensCore)
+      begin
+        Pdfrb::Lens.new
+        abort "missing dependency accepted"
+      rescue LoadError => error
+        puts error.message
+      end
+    RUBY
+    output, status = Open3.capture2e(RbConfig.ruby, "-Ilib", "-e", script)
+
+    expect(status).to be_success
+    expect(output).to include("Pdfrb::Lens requires the optional lens_core gem", "claricle/lens_core")
+  end
+end
