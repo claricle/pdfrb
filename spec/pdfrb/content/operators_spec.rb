@@ -103,3 +103,27 @@ RSpec.describe "operator invoke hooks" do
     expect { Pdfrb::Content::Operator::EndMarkedContent.invoke(processor) }.not_to raise_error
   end
 end
+
+RSpec.describe "shading, compatibility and Type 3 operators" do
+  let(:processor) { Pdfrb::Content::Processor.new }
+  let(:serializer) { Pdfrb::Serializer.new }
+
+  [
+    ["sh", [:Sh1], :paint_shading, [:Sh1], "/Sh1 sh\n"],
+    ["BX", [], :begin_compatibility, [], "BX\n"],
+    ["EX", [], :end_compatibility, [], "EX\n"],
+    ["d0", [500, 0], :glyph_width, [500, 0], "500 0 d0\n"],
+    ["d1", [500, 0, 0, -10, 400, 700], :glyph_width,
+     [500, 0, [0, -10, 400, 700]], "500 0 0 -10 400 700 d1\n"],
+  ].each do |name, operands, hook, arguments, serialized|
+    it "registers, serializes and invokes #{name}" do
+      operator = Pdfrb::Content::Operator[name]
+      expect(operator).to be < Pdfrb::Content::Operator::Base
+      expect(operator.serialize(serializer, *operands)).to eq(serialized)
+      allow(processor).to receive(hook)
+      operator.invoke(processor, *operands)
+      expected_arguments = arguments.empty? ? [no_args] : arguments
+      expect(processor).to have_received(hook).with(*expected_arguments)
+    end
+  end
+end

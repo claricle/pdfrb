@@ -15,6 +15,9 @@ module Pdfrb
       autoload :Color, "pdfrb/content/operators/color"
       autoload :GraphicsStateParams, "pdfrb/content/operators/graphics_state_params"
       autoload :MarkedContent, "pdfrb/content/operators/marked_content"
+      autoload :Shading, "pdfrb/content/operators/shading"
+      autoload :Compatibility, "pdfrb/content/operators/compatibility"
+      autoload :Type3, "pdfrb/content/operators/type3"
       autoload :Clipping, "pdfrb/content/operators/clipping"
     end
   end

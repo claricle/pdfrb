@@ -1,4 +1,4 @@
-# frozen_string literal: true
+# frozen_string_literal: true
 
 module Pdfrb
   module Content
@@ -11,12 +11,14 @@ module Pdfrb
       # `W` — modify clipping path using nonzero winding rule.
       class ClipNonZero < NoArg
         def self.name; "W"; end
+        def self.invoke(processor, *); processor.clip_path(:nonzero); end
         register
       end
 
       # `W*` — modify clipping path using even-odd rule.
       class ClipEvenOdd < NoArg
         def self.name; "W*"; end
+        def self.invoke(processor, *); processor.clip_path(:even_odd); end
         register
       end
 

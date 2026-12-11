@@ -15,13 +15,17 @@ module Pdfrb
         @config = config
         @graphics_state = GraphicsState.new
         @state_stack = []
+        @current_path = []
+        @pending_clip = nil
       end
 
       # Feed +bytes+ (or IO) through the parser, invoking each
       # operator against this processor.
       def process(io_or_string)
         Parser.parse(io_or_string, config: @config).each_invocation do |op_class, operands|
+          track_path(op_class.name, operands)
           op_class.invoke(self, *operands)
+          finish_path if %w[S s f F f* B B* b b* n].include?(op_class.name)
         end
         self
       end
@@ -61,7 +65,17 @@ module Pdfrb
         update_text_state(text_matrix: m, line_matrix: m)
       end
 
+      # W/W* defer the intersection until the current path ends.
+      def clip_path(rule)
+        @pending_clip = rule
+      end
+
       # ---- Hooks (subclasses override) ----
+
+      def paint_shading(_name); end
+      def begin_compatibility; end
+      def end_compatibility; end
+      def glyph_width(_wx, _wy, _bounding_box = nil); end
 
       def show_text(_str); end
       def show_text_array(_array); end
@@ -83,6 +97,27 @@ module Pdfrb
       # expanded header keys, the raw payload, and decoded_data /
       # geometry accessors. Subclasses override to render or extract.
       def inline_image(_image); end
+
+      private
+
+      # Record independently of overridable path hooks. Each command keeps
+      # its CTM because paths can span changes to the graphics state.
+      def track_path(name, operands)
+        return unless %w[m l c v y h re].include?(name)
+
+        @current_path << [name.freeze, operands.freeze, @graphics_state.ctm].freeze
+      end
+
+      def finish_path
+        if @pending_clip
+          # Each entry intersects the preceding clip; an empty list denotes
+          # the initial unrestricted clip. Subpaths are implicitly closed.
+          intersection = { path: @current_path.freeze, rule: @pending_clip }.freeze
+          update_graphics_state(clip_path: (@graphics_state.clip_path + [intersection]).freeze)
+        end
+        @current_path = []
+        @pending_clip = nil
+      end
     end
   end
 end

@@ -107,3 +107,76 @@ RSpec.describe Pdfrb::Content::Processor do
     expect { processor.process("[[]] TJ") }.to raise_error(Pdfrb::ParseError, /nesting depth/)
   end
 end
+
+RSpec.describe Pdfrb::Content::Processor, "#process" do
+  let(:processor) do
+    Class.new(described_class) do
+      attr_reader :events, :painted_clip
+
+      def initialize
+        super
+        @events = []
+      end
+
+      def begin_compatibility; @events << :begin; end
+      def end_compatibility; @events << :end; end
+      def paint_shading(name); @events << [:shading, name]; end
+      def path_rectangle(*); end
+      def path_end; end
+
+      def paint_path(**)
+        @painted_clip = graphics_state.clip_path
+      end
+    end.new
+  end
+
+  it "dispatches compatibility hooks and skips unknown operators and their operands" do
+    processor.process("BX 1 2 privateOp /Sh1 sh EX 3 w")
+    expect(processor.events).to eq([:begin, [:shading, :Sh1], :end])
+    expect(processor.graphics_state.line_width).to eq(3)
+  end
+
+  it "applies re W n and restores the clip with Q" do
+    processor.process("0 0 100 100 re W")
+    expect(processor.graphics_state.clip_path).to eq([])
+    processor.process("n")
+    original_clip = processor.graphics_state.clip_path
+    expect(original_clip.length).to eq(1)
+    expect(original_clip.first[:rule]).to eq(:nonzero)
+    expect(original_clip.first[:path]).to eq([
+                                               ["re", [0, 0, 100, 100], Pdfrb::Model::Matrix.identity],
+                                             ])
+
+    processor.process("q 10 10 20 20 re W* n")
+    expect(processor.graphics_state.clip_path.length).to eq(2)
+    expect(processor.graphics_state.clip_path.last[:rule]).to eq(:even_odd)
+    expect(original_clip.length).to eq(1)
+    processor.process("Q")
+    expect(processor.graphics_state.clip_path).to be(original_clip)
+  end
+
+  %w[S s f F f* B B* b b* n].each do |ending|
+    it "applies a pending clip at #{ending}, even with overridden hooks" do
+      processor.process("0 0 10 10 re W* #{ending}")
+      expect(processor.graphics_state.clip_path.last[:rule]).to eq(:even_odd)
+      processor.process("1 1 2 2 re n")
+      expect(processor.graphics_state.clip_path.length).to eq(1)
+    end
+  end
+
+  it "keeps the old clip while painting and applies the new clip afterward" do
+    processor.process("0 0 10 10 re W S")
+    expect(processor.painted_clip).to eq([])
+    expect(processor.graphics_state.clip_path.length).to eq(1)
+  end
+
+  it "clears ended paths and retains transforms for each clipping command" do
+    processor.process("0 0 1 1 re n 1 0 0 1 10 20 cm 0 0 m 5 5 l W n")
+    path = processor.graphics_state.clip_path.first[:path]
+    expect(path.map(&:first)).to eq(%w[m l])
+    expect(path.first.last.transform_point(0, 0)).to eq([10, 20])
+    expect(path).to be_frozen
+    expect(path.first).to be_frozen
+    expect(path.first[1]).to be_frozen
+  end
+end
