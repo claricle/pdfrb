@@ -25,6 +25,10 @@ module Pdfrb
       # this off.
       "parser.on_correctable_error" => ->(_doc, _msg) { false },
 
+      # Maximum number of nested arrays/dictionaries in source objects
+      # and content operands. The outermost container counts as one.
+      "parser.max_nesting_depth" => 100,
+
       # When true, Stream objects larger than writer.compress_min_size
       # are emitted with /Filter /FlateDecode on write. Existing
       # /Filter values are honoured (no double compression).

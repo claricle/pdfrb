@@ -12,13 +12,15 @@ module Pdfrb
     class Parser
       attr_reader :tokenizer
 
-      def initialize(tokenizer)
+      def initialize(tokenizer, config: Pdfrb::Configuration.new)
         @tokenizer = tokenizer
+        @config = config
+        @nesting_depth = 0
       end
 
-      def self.parse(io_or_string)
+      def self.parse(io_or_string, config: Pdfrb::Configuration.new)
         io = io_or_string.is_a?(::String) ? StringIO.new(io_or_string.b) : io_or_string
-        new(Pdfrb::Source::Tokenizer.new(io))
+        new(Pdfrb::Source::Tokenizer.new(io), config: config)
       end
 
       # Yields (operator_class, operands) pairs. Returns an Enumerator
@@ -132,34 +134,50 @@ module Pdfrb
 
       private
 
-      def consume_array
-        arr = []
-        loop do
-          tok = tokenizer.next_token
-          raise Pdfrb::SyntaxError, "unterminated array in content stream" if tok.nil?
-
-          break if tok.type == :array_close
-
-          arr << token_value(tok)
+      def with_nesting_depth
+        @nesting_depth += 1
+        if @nesting_depth > @config["parser.max_nesting_depth"]
+          raise Pdfrb::ParseError::NestingDepthExceeded.new("maximum parser nesting depth exceeded",
+                                                            source_position: tokenizer.io.pos)
         end
-        arr
+
+        yield
+      ensure
+        @nesting_depth -= 1
+      end
+
+      def consume_array
+        with_nesting_depth do
+          arr = []
+          loop do
+            tok = tokenizer.next_token
+            raise Pdfrb::SyntaxError, "unterminated array in content stream" if tok.nil?
+
+            break if tok.type == :array_close
+
+            arr << token_value(tok)
+          end
+          arr
+        end
       end
 
       def consume_dict
-        hash = {}
-        loop do
-          tok = tokenizer.next_token
-          raise Pdfrb::SyntaxError, "unterminated dict in content stream" if tok.nil?
+        with_nesting_depth do
+          hash = {}
+          loop do
+            tok = tokenizer.next_token
+            raise Pdfrb::SyntaxError, "unterminated dict in content stream" if tok.nil?
 
-          break if tok.type == :dict_close
+            break if tok.type == :dict_close
 
-          raise Pdfrb::SyntaxError, "dict key must be a name" unless tok.type == :name
+            raise Pdfrb::SyntaxError, "dict key must be a name" unless tok.type == :name
 
-          key = Pdfrb::Model::Cos::NameEncoding.decode(tok.value)
-          val_tok = tokenizer.next_token
-          hash[key] = token_value(val_tok)
+            key = Pdfrb::Model::Cos::NameEncoding.decode(tok.value)
+            val_tok = tokenizer.next_token
+            hash[key] = token_value(val_tok)
+          end
+          hash
         end
-        hash
       end
 
       def token_value(tok)

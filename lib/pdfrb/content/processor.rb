@@ -11,7 +11,8 @@ module Pdfrb
     class Processor
       attr_reader :graphics_state, :state_stack
 
-      def initialize
+      def initialize(config: Pdfrb::Configuration.new)
+        @config = config
         @graphics_state = GraphicsState.new
         @state_stack = []
       end
@@ -19,7 +20,7 @@ module Pdfrb
       # Feed +bytes+ (or IO) through the parser, invoking each
       # operator against this processor.
       def process(io_or_string)
-        Parser.parse(io_or_string).each_invocation do |op_class, operands|
+        Parser.parse(io_or_string, config: @config).each_invocation do |op_class, operands|
           op_class.invoke(self, *operands)
         end
         self
