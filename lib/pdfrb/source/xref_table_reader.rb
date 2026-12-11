@@ -26,7 +26,11 @@ module Pdfrb
 
         section = XrefSection.new
         next_oid = 0
-        while (raw = io.gets)
+        loop do
+          position = io.pos
+          raw = io.gets
+          break unless raw
+
           line = raw.strip
           next if line.empty?
           break if line == "trailer"
@@ -37,7 +41,7 @@ module Pdfrb
             read_entries(io, section, next_oid, count, strict: strict)
           elsif (m = ENTRY_RE.match(line))
             # Lone entry without a subheader (some PDFs do this).
-            add_entry(section, next_oid, m)
+            add_entry(section, next_oid, m, position)
             next_oid += 1
           else
             # Unknown line — stop or skip. Be tolerant and stop.
@@ -58,17 +62,17 @@ module Pdfrb
           end
           break unless row
 
-          add_entry(section, oid, entry) if entry
+          add_entry(section, oid, entry, position) if entry
         end
       end
       private_class_method :read_entries
 
-      def add_entry(section, oid, m)
+      def add_entry(section, oid, m, position)
         offset_val = m[1].to_i
         gen = m[2].to_i
         flag = m[3]
         if flag == "n"
-          section.add_in_use(oid, gen, offset_val)
+          section.add_in_use(oid, gen, offset_val, source_position: position)
         else
           section.add_free(oid, gen, offset_val)
         end

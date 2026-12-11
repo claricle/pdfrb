@@ -97,6 +97,32 @@ RSpec.describe Pdfrb::Lens do
     validate_schema(report)
   end
 
+  {
+    "all in-use offsets point at the PDF header" => ->(bytes) { bytes.gsub(/\d{10} 00000 n/, "0000000001 00000 n") },
+    "an in-use offset points past EOF" => ->(bytes) { bytes.sub(/\d{10} 00000 n/, "0000099999 00000 n") },
+    "an in-use offset lands before the object header" => lambda do |bytes|
+      bytes.sub(/(\d{10}) 00000 n/) { format("%010d 00000 n", Regexp.last_match(1).to_i - 1) }
+    end,
+  }.each do |description, corrupt|
+    it "reports a bad xref entry when #{description}" do
+      broken = corrupt.call(pdf)
+      report = described_class.validate(broken)
+      bad_rows = []
+      pdf.scan(/\d{10} 00000 n/) do |entry|
+        offset = Regexp.last_match.begin(0)
+        bad_rows << offset if broken.byteslice(offset, entry.bytesize) != entry
+      end
+
+      expect(report.valid).to be(false)
+      expect(report.diagnostics.first).to have_attributes(
+        kind: "pdf.parse", severity: "error", message: /xref offset.*object/
+      )
+      expect(bad_rows).to include(report.diagnostics.first.location.byte_offset)
+      validate_schema(report)
+      expect(Pdfrb.parse(broken).pages.count).to eq(1)
+    end
+  end
+
   it "locates a malformed trailer relative to the start of the file" do
     broken = pdf.sub("\ntrailer\n<<", "\ntrailer\n[ ")
     report = described_class.validate(broken)
