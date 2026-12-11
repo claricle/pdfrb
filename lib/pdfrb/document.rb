@@ -410,6 +410,8 @@ module Pdfrb
     end
 
     def validate_xref_trailer(trailer, offset)
+      return if config["source.recover_malformed"]
+
       %i[Prev Size].each do |key|
         value = trailer[key]
         next if value.nil? || (value.is_a?(Integer) && value >= 0)

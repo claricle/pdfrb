@@ -107,8 +107,8 @@ RSpec.describe Pdfrb::Lens do
   end
 
   {
-    "Prev" => ["/X", "(x)"],
-    "Size" => ["5 0 R", "/Five", "[5]"],
+    "Prev" => ["/X", "(x)", "1.5"],
+    "Size" => ["5 0 R", "/Five", "[5]", "5.0", "-1", "8.5"],
   }.each do |key, values|
     values.each do |value|
       it "reports /#{key} #{value} as an invalid trailer entry" do
