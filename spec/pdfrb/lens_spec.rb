@@ -238,6 +238,26 @@ RSpec.describe Pdfrb::Lens do
     validate_schema(report)
   end
 
+  malformed_dictionary_keys = %w[Root Pages]
+  [nil, :a2b].each do |profile_name|
+    malformed_dictionary_keys.each do |key|
+      it "reports a numeric /#{key} value with #{profile_name || 'no'} conformance profile" do
+        # Preserve object and xref offsets so validation reaches the bad value.
+        broken = pdf.sub(%r{/#{key} \d+ 0 R}) { |entry| "/#{key} 5".ljust(entry.bytesize) }
+        expect(broken).not_to eq(pdf)
+        profile = Pdfrb::Conformance::PdfA.profiles.fetch(profile_name) if profile_name
+        report = described_class.validate(broken, profile: profile)
+
+        expect(report).to be_a(LensCore::Report)
+        expect(report.valid).to be(false)
+        expect(report.diagnostics.first).to have_attributes(
+          severity: "error", kind: "pdf.validation", message: %r{/#{key}.*dictionary}
+        )
+        validate_schema(report)
+      end
+    end
+  end
+
   it "maps PDF/A rule IDs, clauses, severities and object labels" do
     report = described_class.validate(pdf, profile: Pdfrb::Conformance::PdfA.profiles.fetch(:a2b))
     metadata = report.diagnostics.find { |d| d.kind == "6.1-2" }
