@@ -171,10 +171,29 @@ RSpec.describe Pdfrb::Source::Parser do
   end
 
   describe "declared stream length bounds" do
-    it "rejects an oversized /Length before reading the payload" do
+    it "recovers from an oversized direct /Length by default" do
+      source = "1 0 obj\n<< /Length 5000 >>\nstream\nabc\nendstream\nendobj\n"
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(StringIO.new(source)))
+      expect(parser.parse_indirect_object.stream).to eq("abc".b)
+    end
+
+    it "recovers from an oversized indirect /Length with recovery enabled" do
+      source = "1 0 obj\n<< /Length 2 0 R >>\nstream\nabc\nendstream\nendobj\n"
+      io = StringIO.new(source)
+      document = Pdfrb::Document.new(config: { "source.recover_malformed" => true })
+      allow(document).to receive(:object).with(Pdfrb::Model::Reference.new(2, 0)) do
+        io.seek(0)
+        Pdfrb::Model::Object.new(5000)
+      end
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(io), document: document)
+      expect(parser.parse_indirect_object.stream).to eq("abc".b)
+    end
+
+    it "rejects an oversized /Length before reading the payload in strict mode" do
       source = "1 0 obj\n<< /Length #{10**100} >>\nstream\nhello\nendstream\nendobj\n"
       io = StringIO.new(source.b)
-      parser = described_class.new(Pdfrb::Source::Tokenizer.new(io))
+      config = Pdfrb::Configuration.new("source.recover_malformed" => false)
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(io), config: config)
       allow(io).to receive(:read).and_call_original
 
       expect { parser.parse_indirect_object }
@@ -187,7 +206,8 @@ RSpec.describe Pdfrb::Source::Parser do
 
     it "compares /Length with remaining bytes rather than total source size" do
       source = "%#{'x' * 100}\n1 0 obj\n<< /Length 50 >>\nstream\nhello\nendstream\nendobj\n"
-      parser = described_class.new(Pdfrb::Source::Tokenizer.new(StringIO.new(source)))
+      config = Pdfrb::Configuration.new("source.recover_malformed" => false)
+      parser = described_class.new(Pdfrb::Source::Tokenizer.new(StringIO.new(source)), config: config)
       expect { parser.parse_indirect_object }
         .to raise_error(Pdfrb::SyntaxError, /length exceeds remaining source bytes/)
     end
@@ -195,7 +215,7 @@ RSpec.describe Pdfrb::Source::Parser do
     it "also bounds an indirect /Length and preserves the payload position" do
       source = "1 0 obj\n<< /Length 2 0 R >>\nstream\nhello\nendstream\nendobj\n"
       io = StringIO.new(source)
-      document = Pdfrb::Document.new
+      document = Pdfrb::Document.new(config: { "source.recover_malformed" => false })
       allow(document).to receive(:object).with(Pdfrb::Model::Reference.new(2, 0)) do
         io.seek(0)
         Pdfrb::Model::Object.new(10**100)

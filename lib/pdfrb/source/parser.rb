@@ -142,11 +142,8 @@ module Pdfrb
 
       def read_stream_payload(dict_value)
         skip_single_eol
-        # Prefer /Length when it self-validates: the stored payload is
-        # followed by at most one EOL before "endstream". Only fall
-        # back to scanning (real-world generators emit wrong /Length)
-        # when the declared length contradicts the available span.
-        # Reject lengths beyond the remaining source before scanning.
+        # Scan for endstream and use /Length to trim the trailing EOL
+        # when it matches. Recovery ignores lengths beyond the source.
         scan_to_endstream(validated_stream_length(dict_value))
       end
 
@@ -157,11 +154,11 @@ module Pdfrb
 
         io.seek(0, IO::SEEK_END)
         remaining = io.pos - start
-        if length > remaining
-          raise Pdfrb::SyntaxError.new("declared stream length exceeds remaining source bytes",
-                                       source_position: start)
-        end
-        length
+        return length if length <= remaining
+        return nil if @config["source.recover_malformed"]
+
+        raise Pdfrb::SyntaxError.new("declared stream length exceeds remaining source bytes",
+                                     source_position: start)
       ensure
         io.seek(start, IO::SEEK_SET)
       end
