@@ -15,6 +15,21 @@ module Pdfrb
       puts "pdfrb #{Pdfrb::VERSION}"
     end
 
+    autoload :Lint, "pdfrb/cli/lint"
+
+    desc "lint FILE", "Validate a PDF and print diagnostics"
+    method_option :profile, type: :string,
+                            desc: "Conformance key (a1a/a2a/a3a use the same rules as their b levels)"
+    method_option :format, type: :string, default: "human", desc: "Output format: json, yaml, or human"
+    method_option :help, type: :boolean, aliases: "-h", desc: "Show help for lint"
+    def lint(file = nil)
+      return help("lint") if options[:help]
+
+      abort "Usage: pdfrb lint FILE (see pdfrb lint --help)" unless file
+
+      exit 1 unless Lint.call(file, profile: options[:profile], format: options[:format])
+    end
+
     desc "info INPUT", "Print document metadata, page count, encryption status"
     def info(input)
       doc = open_doc(input)
