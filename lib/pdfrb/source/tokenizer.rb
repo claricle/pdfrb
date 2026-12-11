@@ -189,7 +189,7 @@ module Pdfrb
             append_byte(bytes, b)
           end
         end
-        raise lex_error("unterminated string at #{start_pos}") if depth.positive?
+        raise lex_error("unterminated string at #{start_pos}", position: start_pos) if depth.positive?
 
         emit(:string, bytes.force_encoding(Encoding::BINARY), start_pos)
       end

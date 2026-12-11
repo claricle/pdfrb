@@ -52,6 +52,15 @@ RSpec.describe Pdfrb::Source::Tokenizer do
     end
   end
 
+  it "locates an unterminated literal string at its opening parenthesis" do
+    tokenize("  (Hello (world)") do |t|
+      expect { t.next_token }.to raise_error(Pdfrb::LexError) do |error|
+        expect(error.message).to eq("unterminated string at 2")
+        expect(error.source_position).to eq(2)
+      end
+    end
+  end
+
   it "tokenises a hex string" do
     tokenize("<48656c6c6f>") do |t|
       tok = t.next_token

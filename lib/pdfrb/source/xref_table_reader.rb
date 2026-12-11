@@ -22,7 +22,9 @@ module Pdfrb
       def read(io, offset, strict: false)
         io.seek(offset, IO::SEEK_SET)
         line = io.gets&.strip
-        raise Pdfrb::ParseError, "missing xref keyword at #{offset}" unless line == "xref"
+        unless line == "xref"
+          raise Pdfrb::ParseError.new("missing xref keyword at #{offset}", source_position: offset)
+        end
 
         section = XrefSection.new
         next_oid = 0

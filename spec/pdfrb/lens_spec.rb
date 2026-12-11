@@ -66,11 +66,14 @@ RSpec.describe Pdfrb::Lens do
 
   it "reports a broken xref instead of recovering or raising" do
     report = described_class.validate(pdf.sub("\nxref\n", "\nxrof\n"))
+    offset = pdf[/startxref\s+(\d+)/, 1].to_i
 
     expect(report.valid).to be(false)
     expect(report.diagnostics.first).to have_attributes(
       severity: "error", kind: "pdf.parse", message: /cannot locate xref/
     )
+    expect(report.diagnostics.first.location&.to_h).to eq("type" => "binary", "byte_offset" => offset)
+    expect(report.diagnostics.first.context).to eq("source_position" => offset)
     validate_schema(report)
   end
 
@@ -82,7 +85,29 @@ RSpec.describe Pdfrb::Lens do
     expect(report.diagnostics.first).to have_attributes(
       severity: "error", kind: "pdf.parse", message: /cannot locate xref/
     )
+    expect(report.diagnostics.first.location&.to_h).to eq(
+      "type" => "binary", "byte_offset" => pdf.bytesize + 4096
+    )
     validate_schema(report)
+  end
+
+  {
+    "truncated startxref" => ->(bytes) { bytes[0..-10] },
+    "CRLF conversion" => ->(bytes) { bytes.gsub("\n", "\r\n") },
+  }.each do |description, corrupt|
+    it "locates the failed xref lookup after #{description}" do
+      broken = corrupt.call(pdf)
+      offset = broken[/startxref\s+(\d+)/, 1].to_i
+      report = described_class.validate(broken)
+
+      expect(report.valid).to be(false)
+      expect(report.diagnostics.first).to have_attributes(
+        severity: "error", kind: "pdf.parse", message: "cannot locate xref at #{offset}"
+      )
+      expect(report.diagnostics.first.location&.to_h).to eq("type" => "binary", "byte_offset" => offset)
+      expect(report.diagnostics.first.context).to eq("source_position" => offset)
+      validate_schema(report)
+    end
   end
 
   it "reports a malformed xref entry at its file offset" do
@@ -154,6 +179,20 @@ RSpec.describe Pdfrb::Lens do
       kind: "pdf.parse", message: "bad hex digit \"z\" at #{offset}"
     )
     expect(report.diagnostics.first.location.byte_offset).to eq(offset)
+    validate_schema(report)
+  end
+
+  it "locates an unterminated literal string at its opening parenthesis" do
+    broken = pdf.sub("/Type /Catalog", "/Type (Catalog")
+    offset = broken.index("(Catalog")
+    report = described_class.validate(broken)
+
+    expect(report.valid).to be(false)
+    expect(report.diagnostics.first).to have_attributes(
+      severity: "error", kind: "pdf.parse", message: "unterminated string at #{offset}"
+    )
+    expect(report.diagnostics.first.location.to_h).to eq("type" => "binary", "byte_offset" => offset)
+    expect(report.diagnostics.first.context).to eq("source_position" => offset)
     validate_schema(report)
   end
 

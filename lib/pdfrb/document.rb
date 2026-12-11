@@ -393,7 +393,7 @@ module Pdfrb
         [xref, obj.value]
       else
         # Last resort: recovery.
-        recover_or_raise(Pdfrb::ParseError.new("cannot locate xref at #{sxref}"))
+        recover_or_raise(Pdfrb::ParseError.new("cannot locate xref at #{sxref}", source_position: sxref))
         [nil, nil]
       end
     rescue Pdfrb::ParseError => e
