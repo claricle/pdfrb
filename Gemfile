@@ -12,5 +12,5 @@ gem "rubocop-performance", "~> 1.23"
 gem "rubocop-rake", "~> 0.7"
 gem "rubocop-rspec", "~> 3.5"
 
-gem "lutaml-model", "~> 0.8"
+gem "lutaml", "~> 0.12.0" # the renamed lutaml-model (lutaml/lutaml v0.12.x)
 gem "simplecov", require: false, group: :test
